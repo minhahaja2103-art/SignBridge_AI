@@ -185,5 +185,5 @@ It aims to support accessible communication and contribute to reducing communica
 - **Programming Language:** Python
 - **Model Training Platform:** Google Colab
 - **Database:** SQLite
-- **GitHub Repository:** To be added
+- **GitHub Repository:** https://github.com/minhahaja2103-art/SignBridge_AI
 - **Deployment URL:** To be added
