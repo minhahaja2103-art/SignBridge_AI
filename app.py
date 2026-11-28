@@ -1,3 +1,6 @@
+
+print("CHECK 1: Starting imports", flush=True)
+
 import base64
 import html
 import json
@@ -5,24 +8,46 @@ import os
 import tempfile
 from pathlib import Path
 
+print("CHECK 2: Basic imports OK", flush=True)
+
 import cv2
+print("CHECK 3: OpenCV OK", flush=True)
+
 import numpy as np
+print("CHECK 4: NumPy OK", flush=True)
+
 import pandas as pd
+print("CHECK 5: Pandas OK", flush=True)
+
 import streamlit as st
+print("CHECK 6: Streamlit OK", flush=True)
+
 import tensorflow as tf
+print("CHECK 7: TensorFlow OK", flush=True)
+
 import mediapipe as mp
+print("CHECK 8: MediaPipe OK", flush=True)
 
 from PIL import Image
+print("CHECK 9: PIL OK", flush=True)
+
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+print("CHECK 10: MediaPipe Tasks OK", flush=True)
 
 from modules.word_recognition import predict_word, word_classes
+print("CHECK 11: Word recognition OK", flush=True)
+
 from modules import video_capture
+print("CHECK 12: Video capture OK", flush=True)
+
 from modules.database import (
     initialize_database,
     save_prediction,
     get_history,
 )
+print("CHECK 13: All imports OK", flush=True)
+
 
 
 # ============================================================
