@@ -1,4 +1,5 @@
-
+import faulthandler
+faulthandler.enable()
 import base64
 import html
 import json
