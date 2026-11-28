@@ -186,4 +186,4 @@ It aims to support accessible communication and contribute to reducing communica
 - **Model Training Platform:** Google Colab
 - **Database:** SQLite
 - **GitHub Repository:** https://github.com/minhahaja2103-art/SignBridge_AI
-- **Deployment URL:** To be added
+- **Deployment URL:** https://signbridgeai-min.streamlit.app/
