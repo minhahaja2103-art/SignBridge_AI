@@ -1,5 +1,8 @@
 import faulthandler
+
+# Prints a Python traceback in the logs if a native crash (segfault) happens.
 faulthandler.enable()
+
 import base64
 import html
 import json
@@ -7,9 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 
-import cv2
 import numpy as np
-import pandas as pd
 import streamlit as st
 from PIL import Image
 
@@ -18,6 +19,10 @@ from modules.database import (
     save_prediction,
     get_history,
 )
+
+# NOTE: cv2, pandas and tensorflow are imported lazily (inside the
+# functions that need them) so a native-library conflict cannot crash
+# the app at startup.
 
 
 # ============================================================
@@ -129,6 +134,8 @@ def get_alphabet_classes():
 
 def predict_alphabet(image, square_crop=True):
 
+    import cv2
+
     model = get_alphabet_model()
     classes = get_alphabet_classes()
 
@@ -182,6 +189,8 @@ def predict_alphabet(image, square_crop=True):
 # ============================================================
 
 def get_video_frames(uploaded_file):
+
+    import cv2
 
     suffix = Path(
         uploaded_file.name
@@ -411,6 +420,8 @@ def add_background():
 # ============================================================
 
 def render_history():
+
+    import pandas as pd
 
     st.title("Recognition History")
 
