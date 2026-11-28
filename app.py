@@ -1,3 +1,5 @@
+import faulthandler
+faulthandler.enable()
 import base64
 import html
 import json
@@ -9,15 +11,8 @@ import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
-import tensorflow as tf
-import mediapipe as mp
-
 from PIL import Image
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
 
-from modules.word_recognition import predict_word, word_classes
-from modules import video_capture
 from modules.database import (
     initialize_database,
     save_prediction,
@@ -44,8 +39,24 @@ initialize_database()
 
 
 # ============================================================
-# 2. WORD DISPLAY NAMES
+# 2. WORD CLASSES
 # ============================================================
+
+@st.cache_data
+def get_word_classes():
+
+    class_path = MODELS_DIR / "class_names_49_v2.npy"
+
+    if not class_path.exists():
+        return []
+
+    classes = np.load(
+        class_path,
+        allow_pickle=True
+    ).tolist()
+
+    return [str(item) for item in classes]
+
 
 DISPLAY_NAMES = {
     "thank_you": "Thank You",
@@ -57,6 +68,7 @@ DISPLAY_NAMES = {
 
 
 def format_word(word):
+
     word = str(word).strip()
 
     if word in DISPLAY_NAMES:
@@ -66,336 +78,31 @@ def format_word(word):
 
 
 # ============================================================
-# 3. MESSAGE FORMATION
+# 3. LAZY WORD RECOGNITION
 # ============================================================
 
-def append_message(message):
+def predict_uploaded_word(frames):
 
-    message = str(message).strip()
+    # Load the word-recognition module only when needed.
+    from modules.word_recognition import predict_word
 
-    if not message:
-        return
-
-    current = st.session_state.get("formed_message", "")
-
-    if current and not current.endswith(" "):
-        current += " "
-
-    st.session_state.formed_message = current + message
+    return predict_word(frames)
 
 
 # ============================================================
-# 4. BACKGROUND AND UI DESIGN
-# ============================================================
-
-def add_background():
-
-    background_path = ASSETS_DIR / "signbridge_background.png"
-
-    if background_path.exists():
-
-        encoded = base64.b64encode(
-            background_path.read_bytes()
-        ).decode("utf-8")
-
-        background_css = (
-            "background-image: linear-gradient(rgba(5,15,40,.88), "
-            f"rgba(5,15,40,.94)), url('data:image/png;base64,{encoded}');"
-        )
-
-    else:
-
-        background_css = (
-            "background: radial-gradient(circle at top right, #173b68 0%, "
-            "#09172e 45%, #050b18 100%);"
-        )
-
-    st.markdown(
-        f"""
-        <style>
-
-        @import url(
-        'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap'
-        );
-
-        .stApp {{
-            {background_css}
-            background-size: cover;
-            background-position: center;
-            background-attachment: fixed;
-            color: #FFFFFF;
-            font-family: 'Inter', sans-serif;
-        }}
-
-        [data-testid="stHeader"] {{
-            background: transparent;
-        }}
-
-        [data-testid="stSidebar"] {{
-            background: rgba(5, 14, 32, .97);
-            border-right: 1px solid rgba(141,235,255,.25);
-        }}
-
-        [data-testid="stSidebar"] * {{
-            color: #FFFFFF;
-        }}
-
-        h1, h2, h3 {{
-            color: #8DEBFF !important;
-            text-shadow: 0 0 12px rgba(75,205,255,.42);
-        }}
-
-        .main-title {{
-            color: #8DEBFF !important;
-            font-size: 2.7rem;
-            font-weight: 800;
-            text-align: center;
-            text-shadow: 0 0 18px rgba(75,205,255,.55);
-            margin-bottom: .2rem;
-        }}
-
-        .tagline {{
-            text-align: center;
-            color: #FFFFFF !important;
-            font-size: 1.05rem;
-            font-weight: 500;
-            margin-bottom: 2rem;
-            text-shadow: 0 0 10px rgba(75,205,255,.35);
-        }}
-
-        .stApp p,
-        .stApp label,
-        .stApp [data-testid="stMarkdownContainer"] {{
-            color: #FFFFFF;
-        }}
-
-        [data-testid="stRadio"] label,
-        [data-testid="stRadio"] label p,
-        [data-testid="stRadio"] label span,
-        [data-testid="stRadio"] [data-testid="stMarkdownContainer"] p {{
-            color: #FFFFFF !important;
-            opacity: 1 !important;
-            font-size: 15px !important;
-            font-weight: 600 !important;
-        }}
-
-        [data-testid="stRadio"] > div {{
-            background: rgba(15, 35, 65, .90) !important;
-            padding: 12px !important;
-            border: 1px solid rgba(141,235,255,.25);
-            border-radius: 12px !important;
-        }}
-
-        [data-testid="stRadio"] input {{
-            accent-color: #8DEBFF !important;
-        }}
-
-        [data-testid="stAlert"] {{
-            background: rgba(9, 45, 65, .98) !important;
-            border: 1px solid #25C9A8 !important;
-            border-radius: 12px !important;
-        }}
-
-        [data-testid="stAlert"] * {{
-            color: #FFFFFF !important;
-            opacity: 1 !important;
-            font-weight: 650 !important;
-        }}
-
-        [data-testid="stAlert"] svg {{
-            fill: #8DEBFF !important;
-            color: #8DEBFF !important;
-        }}
-
-        [data-testid="stMetric"] {{
-            background: rgba(15, 38, 70, .98) !important;
-            border: 1px solid #35BFEA !important;
-            border-radius: 14px !important;
-            padding: 18px !important;
-            box-shadow: 0 0 14px rgba(53,191,234,.12);
-        }}
-
-        [data-testid="stMetricLabel"],
-        [data-testid="stMetricLabel"] p {{
-            color: #8DEBFF !important;
-            font-size: 15px !important;
-            font-weight: 700 !important;
-            opacity: 1 !important;
-        }}
-
-        [data-testid="stMetricValue"],
-        [data-testid="stMetricValue"] div {{
-            color: #FFFFFF !important;
-            font-size: 2.3rem !important;
-            font-weight: 800 !important;
-            opacity: 1 !important;
-        }}
-
-        [data-testid="stCaptionContainer"],
-        [data-testid="stCaptionContainer"] p {{
-            color: #DCEBFF !important;
-            opacity: 1 !important;
-        }}
-
-        .formed-box {{
-            background: rgba(7, 23, 45, .96);
-            border: 1px solid #46c8ef;
-            border-radius: 14px;
-            padding: 18px;
-            min-height: 62px;
-            color: #FFFFFF;
-            font-size: 1.35rem;
-            font-weight: 700;
-            overflow-wrap: anywhere;
-            box-shadow: 0 0 14px rgba(70,200,239,.2);
-        }}
-
-        div.stButton > button {{
-            background: linear-gradient(90deg, #1676c5, #6547c8) !important;
-            color: #FFFFFF !important;
-            border: 1px solid rgba(141,235,255,.5) !important;
-            border-radius: 10px !important;
-            font-weight: 650 !important;
-            min-height: 2.65rem;
-        }}
-
-        div.stButton > button p {{
-            color: #FFFFFF !important;
-        }}
-
-        div.stButton > button:hover {{
-            border: 1px solid #8DEBFF !important;
-            box-shadow: 0 0 12px rgba(75,205,255,.35);
-        }}
-
-        [data-testid="stFileUploader"] {{
-            background: rgba(9, 28, 53, .85) !important;
-            border: 1px dashed rgba(141,235,255,.65) !important;
-            border-radius: 12px !important;
-            padding: 10px !important;
-        }}
-
-        [data-testid="stFileUploader"] section button,
-        [data-testid="stFileUploader"] button {{
-            background: linear-gradient(90deg, #1676c5, #6547c8) !important;
-            color: #FFFFFF !important;
-            border: 1px solid #8DEBFF !important;
-            border-radius: 9px !important;
-            font-weight: 650 !important;
-        }}
-
-        [data-testid="stFileUploader"] button span,
-        [data-testid="stFileUploader"] button p {{
-            color: #FFFFFF !important;
-        }}
-
-        [data-testid="stFileUploader"] button svg {{
-            color: #FFFFFF !important;
-            fill: #FFFFFF !important;
-            stroke: #FFFFFF !important;
-        }}
-
-        [data-testid="stFileUploader"] small,
-        [data-testid="stFileUploaderDropzoneInstructions"] {{
-            color: #DCEBFF !important;
-        }}
-
-        [data-testid="stCameraInput"] {{
-            background: rgba(9, 28, 53, .85) !important;
-            border: 1px solid rgba(141,235,255,.45) !important;
-            border-radius: 14px !important;
-            padding: 12px !important;
-        }}
-
-        [data-testid="stCameraInput"] button,
-        [data-testid="stCameraInput"] button[kind="secondary"],
-        [data-testid="stCameraInput"] button[kind="primary"] {{
-            background: linear-gradient(90deg, #1676c5, #6547c8) !important;
-            color: #FFFFFF !important;
-            border: 2px solid #8DEBFF !important;
-            border-radius: 12px !important;
-            min-height: 48px !important;
-            min-width: 120px !important;
-            opacity: 1 !important;
-            box-shadow: 0 0 12px rgba(75,205,255,.35) !important;
-        }}
-
-        [data-testid="stCameraInput"] button span,
-        [data-testid="stCameraInput"] button p {{
-            color: #FFFFFF !important;
-            opacity: 1 !important;
-            font-weight: 700 !important;
-        }}
-
-        [data-testid="stCameraInput"] button svg {{
-            color: #FFFFFF !important;
-            fill: #FFFFFF !important;
-            stroke: #FFFFFF !important;
-            opacity: 1 !important;
-        }}
-
-        [data-testid="stCameraInput"] video {{
-            border-radius: 12px !important;
-            border: 1px solid rgba(141,235,255,.4) !important;
-        }}
-
-        [data-testid="stCameraInput"] button:hover {{
-            border: 2px solid #FFFFFF !important;
-            box-shadow: 0 0 18px rgba(75,205,255,.65) !important;
-        }}
-
-        [data-testid="stDownloadButton"] button {{
-            background: linear-gradient(90deg, #1676c5, #6547c8) !important;
-            color: #FFFFFF !important;
-            border: 1px solid #8DEBFF !important;
-            border-radius: 10px !important;
-            font-weight: 650 !important;
-            min-height: 2.65rem;
-        }}
-
-        [data-testid="stDownloadButton"] button span,
-        [data-testid="stDownloadButton"] button p {{
-            color: #FFFFFF !important;
-        }}
-
-        [data-testid="stDownloadButton"] button svg {{
-            color: #FFFFFF !important;
-            fill: #FFFFFF !important;
-            stroke: #FFFFFF !important;
-        }}
-
-        [data-baseweb="select"] > div {{
-            background: rgba(9, 28, 53, .96) !important;
-            color: #FFFFFF !important;
-        }}
-
-        [data-baseweb="select"] * {{
-            color: #FFFFFF !important;
-        }}
-
-        .footer {{
-            color: #DCEBFF;
-            text-align: center;
-            font-size: .85rem;
-            padding: 28px 0 10px 0;
-        }}
-
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-    # ============================================================
-# 5. ALPHABET MODEL
+# 4. ALPHABET MODEL
 # ============================================================
 
 @st.cache_resource
 def get_alphabet_model():
 
+    import tensorflow as tf
+
     model_path = BASE_DIR / "signbridge_model_improved.keras"
 
     if not model_path.exists():
         raise FileNotFoundError(
-            f"Alphabet model not found: {model_path}"
+            "Alphabet model not found: " + str(model_path)
         )
 
     return tf.keras.models.load_model(model_path)
@@ -404,14 +111,14 @@ def get_alphabet_model():
 @st.cache_data
 def get_alphabet_classes():
 
-    classes_path = BASE_DIR / "class_names.json"
+    class_path = BASE_DIR / "class_names.json"
 
-    if not classes_path.exists():
+    if not class_path.exists():
         raise FileNotFoundError(
-            f"Alphabet class file not found: {classes_path}"
+            "Alphabet class file not found."
         )
 
-    with open(classes_path, "r", encoding="utf-8") as file:
+    with open(class_path, "r", encoding="utf-8") as file:
         names = json.load(file)
 
     if isinstance(names, dict):
@@ -419,144 +126,6 @@ def get_alphabet_classes():
 
     return [str(item) for item in names]
 
-
-# ============================================================
-# 6. MEDIAPIPE HAND LANDMARK DETECTOR
-# ============================================================
-
-@st.cache_resource
-def get_hand_detector():
-
-    model_path = MODELS_DIR / "hand_landmarker.task"
-
-    if not model_path.exists():
-        raise FileNotFoundError(
-            f"MediaPipe hand model not found: {model_path}"
-        )
-
-    base_options = python.BaseOptions(
-        model_asset_path=str(model_path)
-    )
-
-    options = vision.HandLandmarkerOptions(
-        base_options=base_options,
-        running_mode=vision.RunningMode.IMAGE,
-        num_hands=2,
-        min_hand_detection_confidence=0.3,
-        min_hand_presence_confidence=0.3,
-        min_tracking_confidence=0.3,
-    )
-
-    return vision.HandLandmarker.create_from_options(options)
-
-
-# ============================================================
-# 7. DRAW HAND SKELETON
-# ============================================================
-
-def draw_hand_landmarks(image):
-
-    """
-    Detects hands using MediaPipe and draws:
-    - Green landmark points
-    - Blue connecting lines
-
-    Returns:
-    - Annotated PIL image
-    - Number of detected hands
-    """
-
-    rgb_image = np.asarray(
-        image.convert("RGB")
-    ).copy()
-
-    height, width = rgb_image.shape[:2]
-
-    detector = get_hand_detector()
-
-    mp_image = mp.Image(
-        image_format=mp.ImageFormat.SRGB,
-        data=rgb_image
-    )
-
-    detection_result = detector.detect(mp_image)
-
-    annotated_image = cv2.cvtColor(
-        rgb_image,
-        cv2.COLOR_RGB2BGR
-    )
-
-    connections = [
-        (0, 1), (1, 2), (2, 3), (3, 4),
-        (0, 5), (5, 6), (6, 7), (7, 8),
-        (5, 9), (9, 10), (10, 11), (11, 12),
-        (9, 13), (13, 14), (14, 15), (15, 16),
-        (13, 17), (17, 18), (18, 19), (19, 20),
-        (0, 17),
-    ]
-
-    detected_hands = len(
-        detection_result.hand_landmarks
-    )
-
-    for hand_landmarks in detection_result.hand_landmarks:
-
-        points = []
-
-        for landmark in hand_landmarks:
-
-            x = int(landmark.x * width)
-            y = int(landmark.y * height)
-
-            x = max(0, min(x, width - 1))
-            y = max(0, min(y, height - 1))
-
-            points.append((x, y))
-
-        for start, end in connections:
-
-            if start < len(points) and end < len(points):
-
-                cv2.line(
-                    annotated_image,
-                    points[start],
-                    points[end],
-                    (255, 100, 0),
-                    3,
-                    cv2.LINE_AA
-                )
-
-        for point in points:
-
-            cv2.circle(
-                annotated_image,
-                point,
-                5,
-                (0, 255, 0),
-                -1,
-                cv2.LINE_AA
-            )
-
-            cv2.circle(
-                annotated_image,
-                point,
-                7,
-                (255, 255, 255),
-                1,
-                cv2.LINE_AA
-            )
-
-    annotated_rgb = cv2.cvtColor(
-        annotated_image,
-        cv2.COLOR_BGR2RGB
-    )
-
-    return Image.fromarray(annotated_rgb), detected_hands
-
-
-# ============================================================
-# 8. ALPHABET PREDICTION
-# ============================================================
 
 def predict_alphabet(image, square_crop=True):
 
@@ -580,20 +149,14 @@ def predict_alphabet(image, square_crop=True):
             start_x:start_x + side
         ]
 
-    resized_image = cv2.resize(
+    resized = cv2.resize(
         rgb_image,
         (100, 100),
         interpolation=cv2.INTER_AREA
     )
 
-    array = resized_image.astype(
-        np.float32
-    ) / 255.0
-
-    array = np.expand_dims(
-        array,
-        axis=0
-    )
+    array = resized.astype(np.float32) / 255.0
+    array = np.expand_dims(array, axis=0)
 
     probabilities = model.predict(
         array,
@@ -605,53 +168,17 @@ def predict_alphabet(image, square_crop=True):
             "Model output and class names do not match."
         )
 
-    index = int(
-        np.argmax(probabilities)
+    index = int(np.argmax(probabilities))
+
+    return (
+        classes[index],
+        float(probabilities[index]),
+        resized
     )
-
-    predicted_letter = classes[index]
-    confidence = float(probabilities[index])
-
-    return predicted_letter, confidence, resized_image
 
 
 # ============================================================
-# 9. COMMON WORD RESULT
-# ============================================================
-
-def show_word_result(
-    prediction,
-    confidence,
-    recognition_type
-):
-
-    readable = format_word(prediction)
-
-    st.success(
-        f"Recognised sign: {readable}"
-    )
-
-    st.metric(
-        "Model Confidence",
-        f"{confidence * 100:.2f}%"
-    )
-
-    st.caption(
-        "Prediction is based on the trained dataset. Results can vary "
-        "with lighting, camera angle, signing speed, and signer."
-    )
-
-    save_prediction(
-        recognition_type,
-        readable,
-        confidence * 100
-    )
-
-    st.session_state.pending_word = readable
-
-
-# ============================================================
-# 10. VIDEO FRAME EXTRACTION
+# 5. VIDEO FRAME EXTRACTION
 # ============================================================
 
 def get_video_frames(uploaded_file):
@@ -676,9 +203,8 @@ def get_video_frames(uploaded_file):
         capture = cv2.VideoCapture(temp_path)
 
         if not capture.isOpened():
-
             raise ValueError(
-                "Could not open this video. Try another MP4/AVI/MOV file."
+                "Could not open video. Try another MP4, AVI or MOV file."
             )
 
         total_frames = int(
@@ -686,11 +212,10 @@ def get_video_frames(uploaded_file):
         )
 
         if total_frames < 16:
-
             capture.release()
 
             raise ValueError(
-                "Please upload a video containing at least 16 readable frames."
+                "Please upload a video with at least 16 frames."
             )
 
         frame_indices = np.linspace(
@@ -717,10 +242,8 @@ def get_video_frames(uploaded_file):
         capture.release()
 
         if len(frames) != 16:
-
             raise ValueError(
-                f"Only {len(frames)} frames could be read. "
-                "Please try another video."
+                "Could not read 16 frames from this video."
             )
 
         return frames
@@ -729,35 +252,162 @@ def get_video_frames(uploaded_file):
 
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
-            # ============================================================
-# 11. LIVE VIDEO FRAME EXTRACTION
+
+
+# ============================================================
+# 6. MESSAGE FORMATION
 # ============================================================
 
-def get_live_video_frames():
+def append_message(message):
 
-    returned_context = video_capture.show_video_camera()
+    message = str(message).strip()
 
-    if returned_context is None:
-        return []
+    if not message:
+        return
 
-    processor = getattr(
-        returned_context,
-        "video_processor",
-        None
+    current = st.session_state.get(
+        "formed_message",
+        ""
     )
 
-    if processor is None:
-        return []
+    if current and not current.endswith(" "):
+        current += " "
 
-    if hasattr(processor, "get_frames"):
-
-        return processor.get_frames(16)
-
-    return []
+    st.session_state.formed_message = current + message
 
 
 # ============================================================
-# 12. RECOGNITION HISTORY
+# 7. BACKGROUND AND UI DESIGN
+# ============================================================
+
+def add_background():
+
+    background_path = (
+        ASSETS_DIR / "signbridge_background.png"
+    )
+
+    if background_path.exists():
+
+        encoded = base64.b64encode(
+            background_path.read_bytes()
+        ).decode("utf-8")
+
+        background_css = (
+            "background-image: linear-gradient("
+            "rgba(5,15,40,.88), rgba(5,15,40,.94)), "
+            f"url('data:image/png;base64,{encoded}');"
+        )
+
+    else:
+
+        background_css = (
+            "background: radial-gradient("
+            "circle at top right, #173b68 0%, "
+            "#09172e 45%, #050b18 100%);"
+        )
+
+    st.markdown(
+        f"""
+        <style>
+
+        @import url(
+        'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap'
+        );
+
+        .stApp {{
+            {background_css}
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            color: white;
+            font-family: Inter, sans-serif;
+        }}
+
+        [data-testid="stHeader"] {{
+            background: transparent;
+        }}
+
+        [data-testid="stSidebar"] {{
+            background: rgba(5,14,32,.97);
+            border-right: 1px solid rgba(141,235,255,.25);
+        }}
+
+        [data-testid="stSidebar"] * {{
+            color: white;
+        }}
+
+        h1, h2, h3 {{
+            color: #8DEBFF !important;
+        }}
+
+        .main-title {{
+            color: #8DEBFF !important;
+            font-size: 2.7rem;
+            font-weight: 800;
+            text-align: center;
+            margin-bottom: .2rem;
+        }}
+
+        .tagline {{
+            text-align: center;
+            color: white;
+            font-size: 1.05rem;
+            margin-bottom: 2rem;
+        }}
+
+        .formed-box {{
+            background: rgba(7,23,45,.96);
+            border: 1px solid #46c8ef;
+            border-radius: 14px;
+            padding: 18px;
+            min-height: 62px;
+            color: white;
+            font-size: 1.35rem;
+            font-weight: 700;
+            overflow-wrap: anywhere;
+        }}
+
+        div.stButton > button {{
+            background: linear-gradient(90deg,#1676c5,#6547c8);
+            color: white !important;
+            border: 1px solid #8DEBFF;
+            border-radius: 10px;
+            font-weight: 650;
+            min-height: 2.65rem;
+        }}
+
+        [data-testid="stMetric"] {{
+            background: rgba(15,38,70,.98);
+            border: 1px solid #35BFEA;
+            border-radius: 14px;
+            padding: 18px;
+        }}
+
+        [data-testid="stMetricLabel"],
+        [data-testid="stMetricLabel"] p {{
+            color: #8DEBFF !important;
+        }}
+
+        [data-testid="stMetricValue"],
+        [data-testid="stMetricValue"] div {{
+            color: white !important;
+        }}
+
+        .footer {{
+            color: #DCEBFF;
+            text-align: center;
+            font-size: .85rem;
+            padding: 28px 0 10px;
+        }}
+
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
+
+# ============================================================
+# 8. RECOGNITION HISTORY
 # ============================================================
 
 def render_history():
@@ -772,10 +422,7 @@ def render_history():
 
     if not records:
 
-        st.info(
-            "No recognition history is available yet."
-        )
-
+        st.info("No recognition history is available yet.")
         return
 
     frame = pd.DataFrame(
@@ -786,43 +433,14 @@ def render_history():
             "Predicted Result",
             "Confidence (%)",
             "Created At",
-        ],
+        ]
     )
 
-    styled_frame = (
-        frame.style
-        .set_table_styles([
-            {
-                "selector": "th",
-                "props": [
-                    ("background-color", "#173B68"),
-                    ("color", "#8DEBFF"),
-                    ("border", "1px solid #294568"),
-                    ("padding", "12px"),
-                    ("text-align", "left"),
-                ],
-            },
-            {
-                "selector": "td",
-                "props": [
-                    ("background-color", "#09172E"),
-                    ("color", "#FFFFFF"),
-                    ("border", "1px solid #294568"),
-                    ("padding", "10px"),
-                ],
-            },
-            {
-                "selector": "table",
-                "props": [
-                    ("border-collapse", "collapse"),
-                    ("width", "100%"),
-                ],
-            },
-        ])
-        .hide(axis="index")
+    st.dataframe(
+        frame,
+        use_container_width=True,
+        hide_index=True
     )
-
-    st.table(styled_frame)
 
     csv_data = frame.to_csv(
         index=False
@@ -832,16 +450,15 @@ def render_history():
         label="⬇ Download History as CSV",
         data=csv_data,
         file_name="signbridge_recognition_history.csv",
-        mime="text/csv",
+        mime="text/csv"
     )
 
 
 # ============================================================
-# 13. START APPLICATION
+# 9. START APPLICATION
 # ============================================================
 
 add_background()
-
 
 if "formed_message" not in st.session_state:
     st.session_state.formed_message = ""
@@ -863,7 +480,7 @@ if "camera_confidence" not in st.session_state:
 
 
 # ============================================================
-# 14. SIDEBAR NAVIGATION
+# 10. SIDEBAR NAVIGATION
 # ============================================================
 
 st.sidebar.title("🤟 SignBridge AI")
@@ -880,24 +497,24 @@ if page == "Recognition History":
 
 
 # ============================================================
-# 15. HOME PAGE HEADER
+# 11. HOME PAGE HEADER
 # ============================================================
 
 st.markdown(
     '<div class="main-title">🤟 SignBridge AI</div>',
-    unsafe_allow_html=True,
+    unsafe_allow_html=True
 )
 
 st.markdown(
     '<div class="tagline">'
     'Recognize Indian Sign Language alphabets and common words using AI'
     '</div>',
-    unsafe_allow_html=True,
+    unsafe_allow_html=True
 )
 
 
 # ============================================================
-# 16. RECOGNITION METHOD SELECTION
+# 12. RECOGNITION METHOD
 # ============================================================
 
 st.markdown("### Choose Recognition Method")
@@ -911,12 +528,12 @@ recognition_method = st.radio(
         "Upload Video",
     ],
     horizontal=True,
-    label_visibility="collapsed",
+    label_visibility="collapsed"
 )
 
 
 # ============================================================
-# 17. UPLOAD IMAGE - ALPHABET RECOGNITION
+# 13. UPLOAD IMAGE
 # ============================================================
 
 if recognition_method == "Upload Image":
@@ -926,8 +543,7 @@ if recognition_method == "Upload Image":
     uploaded_image = st.file_uploader(
         "Upload an image of one ISL alphabet sign",
         type=["png", "jpg", "jpeg"],
-        key="alphabet_image",
-        accept_multiple_files=False
+        key="alphabet_image"
     )
 
     if uploaded_image is not None:
@@ -951,12 +567,12 @@ if recognition_method == "Upload Image":
 
                 with st.spinner("Recognizing alphabet..."):
 
-                    predicted_letter, confidence, _ = (
-                        predict_alphabet(image)
-                    )
+                    letter, confidence, _ = predict_alphabet(image)
+
+                letter = letter.upper()
 
                 st.success(
-                    f"Predicted Alphabet: {predicted_letter.upper()}"
+                    f"Predicted Alphabet: {letter}"
                 )
 
                 st.metric(
@@ -966,13 +582,11 @@ if recognition_method == "Upload Image":
 
                 save_prediction(
                     "Upload Image",
-                    predicted_letter.upper(),
+                    letter,
                     confidence * 100
                 )
 
-                st.session_state.last_alphabet_prediction = (
-                    predicted_letter.upper()
-                )
+                st.session_state.last_alphabet_prediction = letter
 
             except Exception as error:
 
@@ -997,7 +611,7 @@ if recognition_method == "Upload Image":
 
 
 # ============================================================
-# 18. CAMERA - MANUAL ALPHABET CAPTURE
+# 14. CAMERA PHOTO
 # ============================================================
 
 elif recognition_method == "Camera":
@@ -1005,8 +619,8 @@ elif recognition_method == "Camera":
     st.markdown("### Alphabet Recognition — Take Photo")
 
     st.info(
-        "Position your hand clearly in front of the camera. "
-        "Click Take Photo when your sign is ready."
+        "Position your hand clearly in front of the camera "
+        "and click Take Photo."
     )
 
     camera_image = st.camera_input(
@@ -1047,10 +661,8 @@ elif recognition_method == "Camera":
         if retake_camera:
 
             st.session_state.camera_photo_reset += 1
-
             st.session_state.camera_prediction = ""
             st.session_state.camera_confidence = None
-            st.session_state.last_alphabet_prediction = ""
 
             st.rerun()
 
@@ -1060,26 +672,19 @@ elif recognition_method == "Camera":
 
                 with st.spinner("Recognizing alphabet..."):
 
-                    predicted_letter, confidence, _ = (
-                        predict_alphabet(
-                            image,
-                            square_crop=False
-                        )
+                    letter, confidence, _ = predict_alphabet(
+                        image,
+                        square_crop=False
                     )
 
-                st.session_state.camera_prediction = (
-                    predicted_letter.upper()
-                )
+                letter = letter.upper()
 
+                st.session_state.camera_prediction = letter
                 st.session_state.camera_confidence = confidence
-
-                st.session_state.last_alphabet_prediction = (
-                    predicted_letter.upper()
-                )
 
                 save_prediction(
                     "Camera",
-                    predicted_letter.upper(),
+                    letter,
                     confidence * 100
                 )
 
@@ -1112,61 +717,30 @@ elif recognition_method == "Camera":
 
                 st.session_state.camera_prediction = ""
                 st.session_state.camera_confidence = None
-                st.session_state.last_alphabet_prediction = ""
 
                 st.rerun()
-                # ============================================================
-# 19. COMMON WORD VIDEO - LIVE CAMERA
+
+
+# ============================================================
+# 15. COMMON WORD VIDEO - TEMPORARILY DISABLED
 # ============================================================
 
 elif recognition_method == "Common Word Video":
 
     st.markdown("### Common Word Recognition — Live Camera")
 
-    st.write(
-        "Allow camera access, perform one complete sign, "
-        "and let the camera capture the movement."
+    st.warning(
+        "Live video streaming is temporarily disabled while "
+        "the cloud deployment issue is being tested."
     )
 
-    try:
-
-        live_frames = get_live_video_frames()
-
-        if st.button(
-            "Recognize Captured Sign",
-            key="recognize_live_word"
-        ):
-
-            if len(live_frames) < 16:
-
-                st.warning(
-                    "Not enough camera frames are available yet. "
-                    "Keep the camera running and try again."
-                )
-
-            else:
-
-                with st.spinner("Recognizing sign..."):
-
-                    predicted_word, confidence = predict_word(
-                        live_frames[-16:]
-                    )
-
-                show_word_result(
-                    predicted_word,
-                    confidence,
-                    "Common Word Video"
-                )
-
-    except Exception as error:
-
-        st.error(
-            f"Live camera recognition error: {error}"
-        )
+    st.info(
+        "Use the Upload Video option to recognize common ISL words."
+    )
 
 
 # ============================================================
-# 20. UPLOAD VIDEO - COMMON WORD RECOGNITION
+# 16. UPLOAD VIDEO
 # ============================================================
 
 elif recognition_method == "Upload Video":
@@ -1176,7 +750,7 @@ elif recognition_method == "Upload Video":
     uploaded_video = st.file_uploader(
         "Upload a video showing one complete ISL word sign",
         type=["mp4", "avi", "mov"],
-        key="word_video",
+        key="word_video"
     )
 
     if uploaded_video is not None:
@@ -1194,19 +768,30 @@ elif recognition_method == "Upload Video":
                     "Reading video and recognizing sign..."
                 ):
 
-                    frames = get_video_frames(
-                        uploaded_video
+                    frames = get_video_frames(uploaded_video)
+
+                    predicted_word, confidence = (
+                        predict_uploaded_word(frames)
                     )
 
-                    predicted_word, confidence = predict_word(
-                        frames
-                    )
+                readable = format_word(predicted_word)
 
-                show_word_result(
-                    predicted_word,
-                    confidence,
-                    "Upload Video"
+                st.success(
+                    f"Recognised sign: {readable}"
                 )
+
+                st.metric(
+                    "Model Confidence",
+                    f"{confidence * 100:.2f}%"
+                )
+
+                save_prediction(
+                    "Upload Video",
+                    readable,
+                    confidence * 100
+                )
+
+                st.session_state.pending_word = readable
 
             except Exception as error:
 
@@ -1216,7 +801,7 @@ elif recognition_method == "Upload Video":
 
 
 # ============================================================
-# 21. ADD RECOGNIZED WORD TO MESSAGE
+# 17. ADD RECOGNIZED WORD TO MESSAGE
 # ============================================================
 
 if st.session_state.pending_word:
@@ -1240,7 +825,7 @@ if st.session_state.pending_word:
 
 
 # ============================================================
-# 22. MESSAGE FORMATION
+# 18. MESSAGE FORMATION
 # ============================================================
 
 st.divider()
@@ -1249,7 +834,7 @@ st.markdown("## Message Formation")
 
 st.caption(
     "Build a message using recognised alphabet letters "
-    "or the available common-word signs."
+    "or common-word signs."
 )
 
 safe_message = html.escape(
@@ -1257,12 +842,11 @@ safe_message = html.escape(
 )
 
 st.markdown(
-    f'<div class="formed-box">'
-    f'{safe_message or "Your message will appear here..."}'
-    f'</div>',
-    unsafe_allow_html=True,
+    '<div class="formed-box">'
+    + (safe_message or "Your message will appear here...")
+    + '</div>',
+    unsafe_allow_html=True
 )
-
 
 col1, col2 = st.columns(2)
 
@@ -1279,7 +863,6 @@ with col1:
 
         st.rerun()
 
-
 with col2:
 
     if st.button(
@@ -1293,36 +876,44 @@ with col2:
 
 
 # ============================================================
-# 23. ADD COMMON WORD MANUALLY
+# 19. ADD COMMON WORD MANUALLY
 # ============================================================
 
 st.markdown("### Add a Common Word")
 
-available_words = list(word_classes)
+available_words = get_word_classes()
 
-selected_word = st.selectbox(
-    "Select a sign",
-    options=available_words,
-    format_func=format_word,
-    key="common_word_dropdown",
-)
+if available_words:
 
-if st.button("Add Selected Sign to Message"):
-
-    append_message(
-        format_word(selected_word)
+    selected_word = st.selectbox(
+        "Select a sign",
+        options=available_words,
+        format_func=format_word,
+        key="common_word_dropdown"
     )
 
-    st.rerun()
+    if st.button("Add Selected Sign to Message"):
+
+        append_message(
+            format_word(selected_word)
+        )
+
+        st.rerun()
+
+else:
+
+    st.warning(
+        "Common word class file was not found in the models folder."
+    )
 
 
 # ============================================================
-# 24. FOOTER
+# 20. FOOTER
 # ============================================================
 
 st.markdown(
     '<div class="footer">'
     'SignBridge AI • Indian Sign Language Recognition'
     '</div>',
-    unsafe_allow_html=True,
+    unsafe_allow_html=True
 )
