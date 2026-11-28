@@ -1,7 +1,7 @@
 streamlit
 tensorflow==2.21.0
 mediapipe==1.2.2
-opencv-contrib-python==4.11.0.86
+opencv-contrib-python-headless==4.11.0.86
 pandas
 Pillow
 pyarrow<25
