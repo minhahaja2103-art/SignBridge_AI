@@ -38,6 +38,7 @@ print("CHECK 10: MediaPipe Tasks OK", flush=True)
 from modules.word_recognition import predict_word, word_classes
 print("CHECK 11: Word recognition OK", flush=True)
 
+print("CHECK 12A: Before video capture import", flush=True)
 from modules import video_capture
 print("CHECK 12: Video capture OK", flush=True)
 
